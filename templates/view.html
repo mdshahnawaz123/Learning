@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>View PDF</title>
+    <style>
+        body {
+            position: relative;
+        }
+        #the-canvas {
+            border: 1px solid black;
+            direction: ltr;
+        }
+        .text-input-container {
+            position: absolute;
+            background-color: white;
+            border: 1px solid #ccc;
+            padding: 5px;
+            box-shadow: 0 0 5px rgba(0,0,0,0.2);
+        }
+    </style>
+</head>
+<body>
+    <h1>PDF Viewer</h1>
+    <a href="/uploads/{{ filename }}" download="{{ filename }}">
+        <button>Download PDF</button>
+    </a>
+    <p>Double-click on the PDF to add text.</p>
+    <div id="canvas-container" style="position: relative;">
+        <canvas id="the-canvas"></canvas>
+    </div>
+
+    <script type="module">
+        import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/5.4.54/pdf.mjs';
+
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/5.4.54/pdf.worker.mjs';
+
+        const url = '/uploads/{{ filename }}?v=' + new Date().getTime();
+        let pdfDoc = null;
+        let pageNum = 1;
+        const scale = 1.5;
+        const canvas = document.getElementById('the-canvas');
+        const ctx = canvas.getContext('2d');
+
+        function renderPage(num) {
+            pdfDoc.getPage(num).then(function(page) {
+                const viewport = page.getViewport({ scale: scale });
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                const renderContext = {
+                    canvasContext: ctx,
+                    viewport: viewport
+                };
+                const renderTask = page.render(renderContext);
+                renderTask.promise.then(function() {
+                    canvas.classList.add('rendered');
+                });
+            });
+        }
+
+        pdfjsLib.getDocument(url).promise.then(function(pdf) {
+            pdfDoc = pdf;
+            renderPage(pageNum);
+        });
+
+        // Text editing functionality
+        const canvasContainer = document.getElementById('canvas-container');
+
+        canvas.addEventListener('dblclick', function(e) {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            // Remove any existing input box
+            const existingInput = document.querySelector('.text-input-container');
+            if (existingInput) {
+                existingInput.remove();
+            }
+
+            createTextInput(x, y);
+        });
+
+        function createTextInput(x, y) {
+            const container = document.createElement('div');
+            container.className = 'text-input-container';
+            container.style.left = x + 'px';
+            container.style.top = y + 'px';
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.placeholder = 'Enter text';
+
+            const saveButton = document.createElement('button');
+            saveButton.textContent = 'Save';
+            saveButton.onclick = function() {
+                const text = input.value;
+                if (text) {
+                    saveText(text, x, y);
+                    container.remove();
+                }
+            };
+
+            const cancelButton = document.createElement('button');
+            cancelButton.textContent = 'Cancel';
+            cancelButton.onclick = function() {
+                container.remove();
+            };
+
+            container.appendChild(input);
+            container.appendChild(saveButton);
+            container.appendChild(cancelButton);
+            canvasContainer.appendChild(container);
+            input.focus();
+        }
+
+        function saveText(text, x, y) {
+            // The y-coordinate needs to be inverted for the PDF coordinate system
+            const pdfY = canvas.height - y;
+
+            fetch('/edit', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    filename: '{{ filename }}',
+                    text: text,
+                    x: x,
+                    y: pdfY, // Send the inverted y-coordinate
+                    page: pageNum,
+                }),
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    // Reload the page to see the changes
+                    // A more advanced implementation would just re-render the page
+                    window.location.reload();
+                } else {
+                    alert('Error saving text: ' + data.error);
+                }
+            })
+            .catch((error) => {
+                console.error('Error:', error);
+                alert('An error occurred while saving.');
+            });
+        }
+    </script>
+</body>
+</html>
